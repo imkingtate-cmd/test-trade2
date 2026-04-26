@@ -1,0 +1,1852 @@
+import { useState, useEffect, useCallback, useRef } from “react”;
+
+// ─── CONSTANTS ───────────────────────────────────────────────────────────────
+const INSTRUMENTS = {
+ES:  { tick: 0.25, tickVal: 12.50, pointVal: 50 },
+NQ:  { tick: 0.25, tickVal: 5.00,  pointVal: 20 },
+MES: { tick: 0.25, tickVal: 1.25,  pointVal: 5 },
+MNQ: { tick: 0.25, tickVal: 0.50,  pointVal: 2 },
+YM:  { tick: 1,    tickVal: 5.00,  pointVal: 5 },
+RTY: { tick: 0.10, tickVal: 5.00,  pointVal: 50 },
+CL:  { tick: 0.01, tickVal: 10.00, pointVal: 1000 },
+GC:  { tick: 0.10, tickVal: 10.00, pointVal: 100 },
+};
+
+const RANKS = [
+{ min: 1,  max: 9,  name: “E”,        color: “#888888” },
+{ min: 10, max: 19, name: “C”,        color: “#CE93D8” },
+{ min: 20, max: 29, name: “B”,        color: “#4FC3F7” },
+{ min: 30, max: 39, name: “A”,        color: “#00E676” },
+{ min: 40, max: 49, name: “S”,        color: “#FFD700” },
+{ min: 50, max: 999,name: “SOVEREIGN”,color: “#FFD700” },
+];
+
+const ACHIEVEMENTS = [
+{ id:“first_trade”, name:“FIRST BLOOD”,    desc:“Log your first futures trade”,          xp:100,  icon:“⚔”,  rarity:“COMMON” },
+{ id:“pass_exam”,   name:“FULLY FUNDED”,   desc:“Pass the prop firm challenge”,           xp:500,  icon:“💰”, rarity:“LEGENDARY” },
+{ id:“green_5”,     name:“5-DAY STREAK”,   desc:“5 consecutive profitable days”,          xp:200,  icon:“🔥”, rarity:“RARE” },
+{ id:“iron_disc”,   name:“IRON DISCIPLINE”,desc:“10 sessions with zero rule breaks”,      xp:300,  icon:“🛡”, rarity:“EPIC” },
+{ id:“analyst”,     name:“THE ANALYST”,    desc:“Journal trades 7 days straight”,         xp:150,  icon:“📓”, rarity:“RARE” },
+{ id:“rr_master”,   name:“R·R MASTER”,     desc:“Average 2R+ in a session”,              xp:200,  icon:“⚖”, rarity:“EPIC” },
+{ id:“win_5”,       name:“HOT STREAK”,     desc:“5 consecutive winning trades”,           xp:150,  icon:“🔥”, rarity:“RARE” },
+{ id:“prof_2”,      name:“EDGE CONFIRMED”, desc:“Profit factor above 2.0”,               xp:250,  icon:“📈”, rarity:“EPIC” },
+{ id:“workout_7”,   name:“IRON BODY”,      desc:“Complete 7 workouts”,                   xp:150,  icon:“💪”, rarity:“COMMON” },
+{ id:“habit_30”,    name:“THE COMPOUND”,   desc:“30-day perfect habit streak”,            xp:350,  icon:“⚡”, rarity:“LEGENDARY” },
+{ id:“vault_1k”,    name:“VAULT INITIATED”,desc:“Save first $1,000”,                     xp:200,  icon:“🏦”, rarity:“RARE” },
+{ id:“sovereign”,   name:“SOVEREIGN”,      desc:“Reach Level 50”,                        xp:1000, icon:“👑”, rarity:“LEGENDARY” },
+];
+
+const RARITY_COLORS = { COMMON:”#888888”, RARE:”#4FC3F7”, EPIC:”#CE93D8”, LEGENDARY:”#FFD700” };
+
+const HABITS = [
+{ id:“h1”, label:“Pre-session plan written”, cat:“TRADING” },
+{ id:“h2”, label:“No revenge trading”,       cat:“TRADING” },
+{ id:“h3”, label:“Trade journal entry”,      cat:“TRADING” },
+{ id:“h4”, label:“Workout complete”,         cat:“FITNESS” },
+{ id:“h5”, label:“100 oz water”,             cat:“FITNESS” },
+{ id:“h6”, label:“7+ hours sleep”,           cat:“FITNESS” },
+{ id:“h7”, label:“No impulse bets”,          cat:“BETTING” },
+{ id:“h8”, label:“Review bet slate”,         cat:“BETTING” },
+];
+
+const SOVEREIGN_PROMPTS = [
+“What edge do you have that the market hasn’t priced in yet?”,
+“If you lost everything tomorrow, what would you rebuild first and why?”,
+“What rule did you break this week, and what did it cost you?”,
+“Describe your ideal trading day in granular detail — then close the gap.”,
+“What fear is limiting your position sizing right now?”,
+];
+
+const WORKOUT_TYPES = [
+{ name:“Push”,  icon:“⬆”, color:”#FF4444”, desc:“Chest · Shoulders · Triceps” },
+{ name:“Pull”,  icon:“⬇”, color:”#4FC3F7”, desc:“Back · Biceps · Rear Delts” },
+{ name:“Legs”,  icon:“🦵”, color:”#CE93D8”, desc:“Quads · Hamstrings · Glutes” },
+{ name:“Cardio”,icon:“❤”, color:”#00E676”, desc:“HIIT · Zone 2 · Conditioning” },
+{ name:“Rest”,  icon:“😴”, color:”#666666”, desc:“Recovery · Mobility · Sleep” },
+];
+
+const WEEK_TEMPLATES = [
+[“Push”,“Pull”,“Legs”,“Cardio”,“Push”,“Pull”,“Rest”],
+[“Push”,“Pull”,“Legs”,“Push”,“Pull”,“Legs”,“Rest”],
+[“Cardio”,“Push”,“Pull”,“Legs”,“Cardio”,“Push”,“Rest”],
+[“Push”,“Legs”,“Pull”,“Rest”,“Push”,“Legs”,“Cardio”],
+[“Pull”,“Push”,“Legs”,“Cardio”,“Pull”,“Push”,“Rest”],
+];
+
+const PSYCH_TAGS = [
+{ label:“In the Zone”, good:true },
+{ label:“Disciplined”, good:true },
+{ label:“Patient”,     good:true },
+{ label:“Confident”,   good:true },
+{ label:“FOMO”,        good:false },
+{ label:“Revenge”,     good:false },
+{ label:“Overtraded”,  good:false },
+{ label:“Hesitant”,    good:false },
+];
+
+const SETUPS = [“BPB”,“CPB”,“LODB”,“HL Scalp”,“ORB”,“VWAP Reclaim”,“Trend Continuation”,“Counter Trend”,“Other”];
+const SESSIONS = [“Pre-Market”,“RTH Open”,“Mid-Day”,“RTH Close”,“Overnight”];
+const DAYS = [“Mon”,“Tue”,“Wed”,“Thu”,“Fri”,“Sat”,“Sun”];
+const MONTHS = [“January”,“February”,“March”,“April”,“May”,“June”,“July”,“August”,“September”,“October”,“November”,“December”];
+
+function getRank(level) {
+return RANKS.find(r => level >= r.min && level <= r.max) || RANKS[0];
+}
+
+function calcLevel(xp) {
+return Math.floor(xp / 500) + 1;
+}
+
+// ─── SUB-COMPONENTS ──────────────────────────────────────────────────────────
+
+function IntroAnimation({ onComplete }) {
+const [phase, setPhase] = useState(0);
+useEffect(() => {
+const t1 = setTimeout(() => setPhase(1), 300);
+const t2 = setTimeout(() => setPhase(2), 800);
+const t3 = setTimeout(() => setPhase(3), 1400);
+const t4 = setTimeout(() => setPhase(4), 2500);
+const t5 = setTimeout(() => setPhase(5), 3800);
+const t6 = setTimeout(() => onComplete(), 4500);
+return () => [t1,t2,t3,t4,t5,t6].forEach(clearTimeout);
+}, [onComplete]);
+
+const candles = [
+{o:40,h:70,l:20,c:60,bull:true},{o:60,h:85,l:50,c:80,bull:true},
+{o:80,h:95,l:65,c:70,bull:false},{o:70,h:82,l:55,c:75,bull:true},
+{o:75,h:100,l:68,c:90,bull:true},{o:90,h:105,l:78,c:82,bull:false},
+{o:82,h:92,l:70,c:88,bull:true},{o:88,h:110,l:80,c:105,bull:true},
+{o:105,h:118,l:95,c:100,bull:false},{o:100,h:112,l:88,c:108,bull:true},
+{o:108,h:125,l:100,c:120,bull:true},{o:120,h:132,l:108,c:115,bull:false},
+{o:115,h:128,l:110,c:124,bull:true},{o:124,h:140,l:118,c:136,bull:true},
+{o:136,h:155,l:130,c:150,bull:true},
+];
+
+const svgW = 420, svgH = 120, padL = 10, padR = 10;
+const cW = (svgW - padL - padR) / candles.length;
+const maxH = 155, minH = 20, range = maxH - minH;
+
+const toY = v => svgH * 0.85 - ((v - minH) / range) * (svgH * 0.75);
+const closes = candles.map(c => c.c);
+const linePts = closes.map((c,i) => `${padL + i*cW + cW/2},${toY(c)}`).join(” “);
+
+return (
+<div style={{
+position:“fixed”,inset:0,zIndex:9999,background:”#000”,
+display:“flex”,flexDirection:“column”,alignItems:“center”,justifyContent:“center”,
+opacity: phase >= 5 ? 0 : 1,
+transition: phase >= 5 ? “opacity 0.7s ease” : “none”,
+}}>
+<style>{`@keyframes scanline { 0%{top:-2px} 100%{top:100%} } @keyframes fadeUp { from{opacity:0;transform:translateY(20px)} to{opacity:1;transform:translateY(0)} } @keyframes letterSpacing { from{letter-spacing:0.5em;opacity:0} to{letter-spacing:0.05em;opacity:1} } @keyframes candleIn { from{transform:translateY(30px);opacity:0} to{transform:translateY(0);opacity:1} } @keyframes drawLine { from{stroke-dashoffset:600} to{stroke-dashoffset:0} } @keyframes volRise { from{transform:scaleY(0)} to{transform:scaleY(1)} } @keyframes glow { 0%,100%{filter:drop-shadow(0 0 4px #00E676)} 50%{filter:drop-shadow(0 0 12px #00E676)} } @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} } @keyframes breakoutIn { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }`}</style>
+
+```
+  {/* Grid overlay */}
+  <div style={{
+    position:"absolute",inset:0,
+    backgroundImage:`linear-gradient(rgba(0,230,118,0.04) 1px,transparent 1px),linear-gradient(90deg,rgba(0,230,118,0.04) 1px,transparent 1px)`,
+    backgroundSize:"40px 40px",
+  }}/>
+
+  {/* Scan line */}
+  <div style={{
+    position:"absolute",left:0,right:0,height:2,
+    background:"linear-gradient(90deg,transparent,rgba(0,230,118,0.4),transparent)",
+    animation:"scanline 3s linear infinite",
+  }}/>
+
+  {/* Center radial glow */}
+  <div style={{
+    position:"absolute",width:500,height:500,borderRadius:"50%",
+    background:"radial-gradient(circle,rgba(0,230,118,0.08) 0%,transparent 70%)",
+    pointerEvents:"none",
+  }}/>
+
+  {/* Content */}
+  <div style={{textAlign:"center",position:"relative",zIndex:2}}>
+    {phase >= 1 && (
+      <div style={{
+        fontSize:11,letterSpacing:"0.25em",color:"#00E676",marginBottom:16,
+        animation:"fadeUp 0.5s ease forwards",fontFamily:"monospace",
+      }}>◈ TRADE ASSIST · SYSTEM ONLINE</div>
+    )}
+    {phase >= 2 && (
+      <div style={{
+        fontFamily:"'Cormorant Garamond',serif",fontSize:62,color:"#fff",fontWeight:700,
+        animation:"letterSpacing 0.8s ease forwards",lineHeight:1,marginBottom:8,
+      }}>TRADE ASSIST</div>
+    )}
+    {phase >= 2 && (
+      <div style={{
+        fontSize:11,letterSpacing:"0.3em",color:"#666",marginBottom:32,
+        animation:"fadeUp 0.5s ease 0.3s both",fontFamily:"monospace",
+      }}>FUTURES PERFORMANCE OS</div>
+    )}
+
+    {/* Candlestick SVG */}
+    {phase >= 3 && (
+      <div style={{width:420,margin:"0 auto 24px",position:"relative"}}>
+        <svg width={svgW} height={svgH} style={{overflow:"visible"}}>
+          {candles.map((c,i) => {
+            const x = padL + i * cW + cW * 0.15;
+            const w = cW * 0.7;
+            const yO = toY(Math.max(c.o,c.c));
+            const yC = toY(Math.min(c.o,c.c));
+            const bodyH = Math.max(2, yC - yO);
+            const color = c.bull ? "#00E676" : "#FF4444";
+            const isLast3 = i >= 12;
+            const volH = (c.c / 155) * 18;
+            return (
+              <g key={i} style={{
+                animation:`candleIn 0.4s ease ${i*0.1}s both`,
+                ...(isLast3 ? {animation:`candleIn 0.4s ease ${i*0.1}s both, glow 1.5s ease-in-out ${i*0.1+0.4}s infinite`} : {}),
+              }}>
+                {/* Wick */}
+                <line x1={x+w/2} y1={toY(c.h)} x2={x+w/2} y2={toY(c.l)} stroke={color} strokeWidth={1}/>
+                {/* Body */}
+                <rect x={x} y={yO} width={w} height={bodyH} fill={color} rx={1}/>
+                {/* Volume bar */}
+                <rect
+                  x={x} y={svgH*0.88} width={w} height={volH}
+                  fill={color} opacity={0.3} rx={1}
+                  style={{transformOrigin:`${x+w/2}px ${svgH*0.88+volH}px`,animation:`volRise 0.4s ease ${i*0.1}s both`}}
+                />
+              </g>
+            );
+          })}
+          {/* Price line */}
+          <polyline
+            points={linePts}
+            fill="none" stroke="#00E676" strokeWidth={1.5} opacity={0.6}
+            strokeDasharray={600} strokeDashoffset={600}
+            style={{animation:"drawLine 2s ease 0.5s forwards"}}
+          />
+          {/* Breakout label */}
+          {phase >= 4 && (
+            <g style={{animation:"breakoutIn 0.5s ease forwards"}}>
+              <text x={padL+14*cW+cW/2} y={toY(candles[14].h)-12} textAnchor="middle"
+                fill="#00E676" fontSize={10} fontFamily="monospace" letterSpacing={1}>↑ BREAKOUT</text>
+            </g>
+          )}
+        </svg>
+      </div>
+    )}
+
+    {phase >= 3 && (
+      <div style={{display:"flex",alignItems:"center",justifyContent:"center",gap:8,animation:"fadeUp 0.5s ease forwards"}}>
+        <div style={{
+          width:8,height:8,borderRadius:"50%",background:"#00E676",
+          animation:"blink 1s ease-in-out infinite",
+        }}/>
+        <span style={{fontFamily:"monospace",fontSize:11,letterSpacing:"0.2em",color:"#666"}}>
+          MARKETS READY · ENTER
+        </span>
+      </div>
+    )}
+  </div>
+</div>
+```
+
+);
+}
+
+function XpFloat({ floats }) {
+return (
+<>
+<style>{`@keyframes xpFloat { 0%{opacity:1;transform:translateY(0)} 100%{opacity:0;transform:translateY(-80px)} }`}</style>
+{floats.map(f => (
+<div key={f.id} style={{
+position:“fixed”,left:f.x,top:f.y,zIndex:1000,
+color:”#FFD700”,fontWeight:900,fontSize:16,fontFamily:“monospace”,
+pointerEvents:“none”,
+animation:“xpFloat 2s ease forwards”,
+}}>+{f.amount} XP</div>
+))}
+</>
+);
+}
+
+function LevelUpToast({ data, onDone }) {
+useEffect(() => {
+if (!data) return;
+const t = setTimeout(onDone, 3500);
+return () => clearTimeout(t);
+}, [data, onDone]);
+if (!data) return null;
+return (
+<div style={{
+position:“fixed”,top:20,left:“50%”,transform:“translateX(-50%)”,zIndex:800,
+background:”#1A1A1A”,border:“1px solid #FFD700”,borderRadius:12,padding:“16px 28px”,
+textAlign:“center”,animation:“fadeUp 0.4s ease”,boxShadow:“0 0 30px rgba(255,215,0,0.3)”,
+}}>
+<div style={{color:”#FFD700”,fontFamily:“monospace”,letterSpacing:4,fontSize:11}}>LEVEL UP</div>
+<div style={{color:”#fff”,fontSize:28,fontWeight:900,margin:“4px 0”}}>{data.level}</div>
+<div style={{color:data.rankColor,fontFamily:“monospace”,letterSpacing:3,fontSize:13}}>{data.rank}</div>
+</div>
+);
+}
+
+function AchievementToast({ ach, onDone }) {
+const [confetti] = useState(() => Array.from({length:60},(_,i)=>({
+id:i,
+x: Math.random()*100,
+delay: Math.random()*2,
+dur: 2+Math.random()*2,
+color:[”#FFD700”,”#00E676”,”#FF4444”,”#4FC3F7”,”#CE93D8”][Math.floor(Math.random()*5)],
+size: 6+Math.random()*8,
+shape: Math.random()>0.5?“circle”:“square”,
+})));
+
+useEffect(() => {
+if (!ach) return;
+const t = setTimeout(onDone, ach.rarity === “LEGENDARY” ? 6000 : 4000);
+return () => clearTimeout(t);
+}, [ach, onDone]);
+
+if (!ach) return null;
+const color = RARITY_COLORS[ach.rarity];
+
+if (ach.rarity === “LEGENDARY”) {
+return (
+<div onClick={onDone} style={{
+position:“fixed”,inset:0,zIndex:900,
+background:“rgba(0,0,0,0.92)”,
+display:“flex”,alignItems:“center”,justifyContent:“center”,cursor:“pointer”,
+}}>
+<style>{`@keyframes confetti { 0%{transform:translateY(-20px) rotate(0deg);opacity:1} 100%{transform:translateY(110vh) rotate(720deg);opacity:0} } @keyframes spinBorder { from{--angle:0deg} to{--angle:360deg} } @keyframes legendGlow { 0%,100%{text-shadow:0 0 20px #FFD700} 50%{text-shadow:0 0 40px #FFD700,0 0 60px #FFD700} }`}</style>
+{confetti.map(c => (
+<div key={c.id} style={{
+position:“absolute”,left:`${c.x}%`,top:-20,
+width:c.size,height:c.size,
+background:c.color,
+borderRadius:c.shape===“circle”?“50%”:2,
+animation:`confetti ${c.dur}s ease ${c.delay}s forwards`,
+pointerEvents:“none”,
+}}/>
+))}
+<div style={{
+position:“relative”,padding:2,borderRadius:20,
+background:`conic-gradient(#FFD700,#00E676,#4FC3F7,#CE93D8,#FFD700)`,
+animation:“spinBorder 2s linear infinite”,
+}}>
+<div style={{
+background:”#111”,borderRadius:18,padding:“40px 60px”,textAlign:“center”,
+}}>
+<div style={{fontSize:64,marginBottom:12,filter:“drop-shadow(0 0 20px #FFD700)”}}>{ach.icon}</div>
+<div style={{color:”#FFD700”,fontSize:11,fontFamily:“monospace”,letterSpacing:4,marginBottom:4}}>LEGENDARY</div>
+<div style={{color:”#FFD700”,fontSize:28,fontWeight:900,marginBottom:8,animation:“legendGlow 2s ease infinite”}}>{ach.name}</div>
+<div style={{color:”#BBBBBB”,fontSize:14,marginBottom:16}}>{ach.desc}</div>
+<div style={{color:”#FFD700”,fontFamily:“monospace”,fontSize:13}}>+{ach.xp} XP</div>
+</div>
+</div>
+</div>
+);
+}
+
+return (
+<div style={{
+position:“fixed”,top:80,right:20,zIndex:900,
+background:”#1A1A1A”,borderLeft:`3px solid ${color}`,borderRadius:10,
+padding:“14px 18px”,maxWidth:280,
+animation:“fadeUp 0.4s ease”,
+boxShadow:`0 4px 30px rgba(0,0,0,0.5)`,
+}}>
+<div style={{display:“flex”,alignItems:“center”,gap:12}}>
+<span style={{fontSize:28}}>{ach.icon}</span>
+<div>
+<div style={{color,fontFamily:“monospace”,fontSize:10,letterSpacing:2}}>{ach.rarity}</div>
+<div style={{color:”#fff”,fontWeight:700,fontSize:14}}>{ach.name}</div>
+<div style={{color:”#BBBBBB”,fontSize:12,marginTop:2}}>{ach.desc}</div>
+<div style={{color:”#FFD700”,fontFamily:“monospace”,fontSize:11,marginTop:4}}>+{ach.xp} XP</div>
+</div>
+</div>
+</div>
+);
+}
+
+function CircularGauge({ pct, size=120 }) {
+const r = 46, cx = size/2, cy = size/2;
+const circ = 2 * Math.PI * r;
+const dash = (pct / 100) * circ;
+const color = pct >= 50 ? “#00E676” : “#FF4444”;
+return (
+<svg width={size} height={size}>
+<circle cx={cx} cy={cy} r={r} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth={8}/>
+<circle cx={cx} cy={cy} r={r} fill=“none” stroke={color} strokeWidth={8}
+strokeDasharray={`${dash} ${circ - dash}`}
+strokeLinecap=“round”
+transform={`rotate(-90 ${cx} ${cy})`}
+style={{filter:`drop-shadow(0 0 6px ${color})`}}
+/>
+<text x={cx} y={cy+5} textAnchor="middle" fill={color} fontSize={20} fontWeight={700} fontFamily="monospace">
+{Math.round(pct)}%
+</text>
+</svg>
+);
+}
+
+function RadarChart({ scores, size=160 }) {
+const axes = [“WIN%”,“P.FACTOR”,“R·R”,“DAYS”,“PROGRESS”];
+const n = axes.length;
+const cx = size/2, cy = size/2, maxR = size*0.38;
+const pts = axes.map((*,i) => {
+const angle = (i / n) * 2 * Math.PI - Math.PI/2;
+const v = (scores[i] || 0) / 100;
+return [cx + Math.cos(angle)*maxR*v, cy + Math.sin(angle)*maxR*v];
+});
+const webPts = axes.map((*,i) => {
+const angle = (i / n) * 2 * Math.PI - Math.PI/2;
+return [cx + Math.cos(angle)*maxR, cy + Math.sin(angle)*maxR];
+});
+const toStr = arr => arr.map(p=>p.join(”,”)).join(” “);
+return (
+<svg width={size} height={size}>
+{[0.25,0.5,0.75,1].map(s => (
+<polygon key={s} points={toStr(webPts.map(([x,y]) => [cx+(x-cx)*s, cy+(y-cy)*s]))}
+fill=“none” stroke=“rgba(255,255,255,0.06)” strokeWidth={1}/>
+))}
+{webPts.map(([x,y],i) => <line key={i} x1={cx} y1={cy} x2={x} y2={y} stroke="rgba(255,255,255,0.05)" strokeWidth={1}/>)}
+<polygon points={toStr(pts)} fill=“rgba(0,230,118,0.2)” stroke=”#00E676” strokeWidth={1.5}
+style={{filter:“drop-shadow(0 0 6px rgba(0,230,118,0.5))”}}/>
+{axes.map((a,i) => {
+const angle = (i/n)*2*Math.PI - Math.PI/2;
+const lx = cx + Math.cos(angle)*(maxR+14);
+const ly = cy + Math.sin(angle)*(maxR+14);
+return <text key={i} x={lx} y={ly+4} textAnchor="middle" fill="#666" fontSize={8} fontFamily="monospace">{a}</text>;
+})}
+</svg>
+);
+}
+
+// ─── MAIN COMPONENT ──────────────────────────────────────────────────────────
+const STORAGE_KEY = “ta_v4”;
+
+const defaultState = {
+xp: 0,
+unlockedAchs: [],
+checkins: {},
+trades: [],
+journal: “”,
+plan: { bias:””, levels:”” },
+challenge: { firm:“Apex”,size:50000,target:6,dailyLoss:2,totalLoss:4,minDays:10 },
+habits: {},
+habitStreaks: {},
+vision: { y1:””,y3:””,y10:”” },
+debrief: { rating:0, text:”” },
+weekPlan: null,
+workoutDone: {},
+metrics: { weight:””,sleep:””,water:”” },
+bets: [],
+bankroll: 0,
+transactions: [],
+netWorth: 0,
+calMonth: new Date().getMonth(),
+calYear: new Date().getFullYear(),
+checkinEnergy: 0,
+checkinMood: “”,
+checkinP1: “”,
+checkinP2: “”,
+questsDone: {},
+rulesChecked: {},
+};
+
+export default function TradeAssist() {
+const [intro, setIntro] = useState(true);
+const [tab, setTab] = useState(0);
+const [state, setState] = useState(defaultState);
+const [xpFloats, setXpFloats] = useState([]);
+const [levelUp, setLevelUp] = useState(null);
+const [achToast, setAchToast] = useState(null);
+const achQueue = useRef([]);
+const showingAch = useRef(false);
+
+// Derived
+const totalXp = state.xp;
+const level = calcLevel(totalXp);
+const xpInLevel = totalXp % 500;
+const rank = getRank(level);
+
+// Load state
+useEffect(() => {
+const load = async () => {
+try {
+const r = await window.storage.get(STORAGE_KEY);
+if (r && r.value) {
+const parsed = JSON.parse(r.value);
+setState(s => ({…s,…parsed}));
+}
+} catch(e) {}
+};
+load();
+}, []);
+
+// Save state
+useEffect(() => {
+const save = async () => {
+try { await window.storage.set(STORAGE_KEY, JSON.stringify(state)); } catch(e) {}
+};
+save();
+}, [state]);
+
+const showNextAch = useCallback(() => {
+if (achQueue.current.length === 0) { showingAch.current = false; return; }
+showingAch.current = true;
+setAchToast(achQueue.current.shift());
+}, []);
+
+const addXP = useCallback((amount, evtX, evtY) => {
+const id = Date.now() + Math.random();
+const x = evtX || window.innerWidth/2 - 30;
+const y = evtY || 100;
+setXpFloats(f => […f, {id, amount, x, y}]);
+setTimeout(() => setXpFloats(f => f.filter(fl => fl.id !== id)), 2200);
+
+```
+setState(s => {
+  const oldLevel = calcLevel(s.xp);
+  const newXp = s.xp + amount;
+  const newLevel = calcLevel(newXp);
+  if (newLevel > oldLevel) {
+    const r = getRank(newLevel);
+    setTimeout(() => setLevelUp({level:newLevel,rank:r.name,rankColor:r.color}), 100);
+  }
+  return {...s, xp: newXp};
+});
+```
+
+}, []);
+
+const unlockAch = useCallback((id) => {
+setState(s => {
+if (s.unlockedAchs.includes(id)) return s;
+const ach = ACHIEVEMENTS.find(a => a.id === id);
+if (!ach) return s;
+achQueue.current.push(ach);
+if (!showingAch.current) showNextAch();
+return {…s, unlockedAchs:[…s.unlockedAchs, id]};
+});
+}, [showNextAch]);
+
+const handleAchDone = useCallback(() => {
+setAchToast(null);
+setTimeout(showNextAch, 300);
+}, [showNextAch]);
+
+// Trade stats
+const trades = state.trades || [];
+const wins = trades.filter(t => t.pnl > 0);
+const losses = trades.filter(t => t.pnl < 0);
+const be = trades.filter(t => t.pnl === 0);
+const totalPnl = trades.reduce((s,t) => s+t.pnl, 0);
+const winRate = trades.length ? (wins.length/trades.length)*100 : 0;
+const avgWin = wins.length ? wins.reduce((s,t)=>s+t.pnl,0)/wins.length : 0;
+const avgLoss = losses.length ? Math.abs(losses.reduce((s,t)=>s+t.pnl,0)/losses.length) : 0;
+const grossProfit = wins.reduce((s,t)=>s+t.pnl,0);
+const grossLoss = Math.abs(losses.reduce((s,t)=>s+t.pnl,0));
+const profitFactor = grossLoss > 0 ? grossProfit/grossLoss : grossProfit > 0 ? 999 : 0;
+const expectancy = trades.length ? totalPnl/trades.length : 0;
+const rr = avgLoss > 0 ? avgWin/avgLoss : 0;
+
+// Today’s P&L
+const today = new Date().toDateString();
+const todayTrades = trades.filter(t => new Date(t.date).toDateString() === today);
+const todayPnl = todayTrades.reduce((s,t)=>s+t.pnl,0);
+
+// Challenge stats
+const ch = state.challenge;
+const chProfitTarget = (ch.size * ch.target) / 100;
+const chMaxDaily = (ch.size * ch.dailyLoss) / 100;
+const chMaxTotal = (ch.size * ch.totalLoss) / 100;
+const chTodayDD = Math.max(0, -todayPnl);
+const chTotalDD = Math.max(0, -totalPnl);
+const dailyDDPct = chMaxDaily > 0 ? (chTodayDD/chMaxDaily)*100 : 0;
+const totalDDPct = chMaxTotal > 0 ? (chTotalDD/chMaxTotal)*100 : 0;
+
+// FanDuel stats
+const bets = state.bets || [];
+const wonBets = bets.filter(b=>b.result===“WIN”);
+const lostBets = bets.filter(b=>b.result===“LOSS”);
+const betWinRate = bets.filter(b=>b.result).length ? (wonBets.length/bets.filter(b=>b.result).length)*100 : 0;
+const totalWagered = bets.reduce((s,b)=>s+Number(b.wager||0),0);
+const betPnl = wonBets.reduce((s,b)=>{
+const odds = Number(b.odds);
+const w = Number(b.wager||0);
+return s + (odds>0 ? w*odds/100 : w*100/Math.abs(odds));
+},0) - lostBets.reduce((s,b)=>s+Number(b.wager||0),0);
+const betRoi = totalWagered > 0 ? (betPnl/totalWagered)*100 : 0;
+
+// Vault stats
+const txns = state.transactions || [];
+const income = txns.filter(t=>t.type===“income”).reduce((s,t)=>s+Number(t.amount||0),0);
+const expenses = txns.filter(t=>t.type===“expense”).reduce((s,t)=>s+Number(t.amount||0),0);
+const savings = txns.filter(t=>t.type===“savings”).reduce((s,t)=>s+Number(t.amount||0),0);
+const netIncome = income - expenses;
+
+const fmt = (n) => {
+const abs = Math.abs(n);
+const str = abs >= 1000 ? `$${(abs/1000).toFixed(1)}k` : `$${abs.toFixed(2)}`;
+return n < 0 ? `-${str}` : str;
+};
+const pnlColor = n => n >= 0 ? “#00E676” : “#FF4444”;
+const pnlGlow = n => n >= 0 ? “0 0 20px rgba(0,230,118,0.4)” : “0 0 20px rgba(255,68,68,0.4)”;
+
+// Tabs
+const TABS = [
+{icon:“⚡”,label:“Command”},
+{icon:“📊”,label:“Dashboard”},
+{icon:“📈”,label:“Trading”},
+{icon:“💪”,label:“Body”},
+{icon:“🎯”,label:“FanDuel”},
+{icon:“💰”,label:“Vault”},
+{icon:“🏆”,label:“System”},
+];
+
+const cs = (base, extra={}) => ({…base,…extra});
+
+// ── RENDER ─────────────────────────────────────────────────────────────────
+return (
+<>
+<style>{`@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;600;700&display=swap'); * { box-sizing: border-box; margin: 0; padding: 0; } body { background: #0A0A0A; color: #fff; font-family: -apple-system,BlinkMacSystemFont,'SF Pro Display',system-ui,sans-serif; } ::-webkit-scrollbar { width: 4px; } ::-webkit-scrollbar-track { background: transparent; } ::-webkit-scrollbar-thumb { background: #333; border-radius: 2px; } .mono { font-family: 'SF Mono',SFMono-Regular,ui-monospace,monospace; } .card { background: #1A1A1A; border: 1px solid rgba(255,255,255,0.07); border-radius: 14px; padding: 18px; transition: border-color 0.2s; } .card:hover { border-color: rgba(255,255,255,0.14); } .btn { border: none; cursor: pointer; border-radius: 10px; font-size: 14px; padding: 10px 16px; font-family: inherit; transition: all 0.15s; } .btn-primary { background: #00E676; color: #000; font-weight: 700; box-shadow: 0 0 20px rgba(0,230,118,0.3); } .btn-primary:hover { box-shadow: 0 0 30px rgba(0,230,118,0.5); } .btn-ghost { background: rgba(255,255,255,0.06); color: #BBBBBB; } .btn-ghost:hover { background: rgba(255,255,255,0.1); } input, textarea, select { background: #141414; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; color: #fff; font-size: 14px; padding: 10px 12px; font-family: inherit; width: 100%; outline: none; transition: border-color 0.2s; } input:focus, textarea:focus, select:focus { border-color: rgba(0,230,118,0.4); } select option { background: #1A1A1A; } @keyframes fadeUp { from{opacity:0;transform:translateY(12px)} to{opacity:1;transform:translateY(0)} } @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.5} } .tab-content { animation: fadeUp 0.3s ease; }`}</style>
+
+```
+  {intro && <IntroAnimation onComplete={() => setIntro(false)} />}
+
+  <XpFloat floats={xpFloats} />
+  <LevelUpToast data={levelUp} onDone={() => setLevelUp(null)} />
+  <AchievementToast ach={achToast} onDone={handleAchDone} />
+
+  {!intro && (
+    <div style={{minHeight:"100vh",paddingBottom:80}}>
+      {/* Gold XP bar - top */}
+      <div style={{
+        position:"fixed",top:0,left:0,right:0,height:2,zIndex:300,
+        background:"rgba(255,215,0,0.15)",
+      }}>
+        <div style={{
+          height:"100%",width:`${(xpInLevel/500)*100}%`,
+          background:"#FFD700",
+          boxShadow:"0 0 8px rgba(255,215,0,0.8)",
+          transition:"width 0.5s ease",
+        }}/>
+      </div>
+
+      {/* Header */}
+      <div style={{
+        position:"sticky",top:0,zIndex:200,
+        background:"rgba(10,10,10,0.95)",backdropFilter:"blur(10px)",
+        borderBottom:"1px solid rgba(255,255,255,0.07)",
+        padding:"12px 16px",paddingTop:14,
+        display:"flex",alignItems:"center",justifyContent:"space-between",
+      }}>
+        <div style={{fontSize:18,fontWeight:900,letterSpacing:-0.5}}>
+          Trade<span style={{color:"#00E676"}}>Assist</span>
+        </div>
+        <div style={{display:"flex",alignItems:"center",gap:10}}>
+          <div style={{
+            border:`1px solid ${rank.color}`,borderRadius:8,
+            padding:"4px 10px",
+            color:rank.color,
+            fontFamily:"monospace",fontSize:12,fontWeight:700,
+          }}>{rank.name}</div>
+          <div className="mono" style={{color:"#BBBBBB",fontSize:12}}>LVL {level} · {xpInLevel}/500</div>
+        </div>
+      </div>
+
+      {/* Nav tabs */}
+      <div style={{
+        display:"flex",overflowX:"auto",
+        background:"#0A0A0A",
+        borderBottom:"1px solid rgba(255,255,255,0.07)",
+        padding:"0 8px",
+        position:"sticky",top:49,zIndex:199,
+        scrollbarWidth:"none",
+      }}>
+        <style>{`div::-webkit-scrollbar{display:none}`}</style>
+        {TABS.map((t,i) => (
+          <button key={i} onClick={() => setTab(i)} className="btn" style={{
+            background:"none",borderRadius:0,padding:"12px 14px",
+            color: tab===i ? "#00E676" : "#666",
+            borderBottom: tab===i ? "2px solid #00E676" : "2px solid transparent",
+            whiteSpace:"nowrap",fontSize:13,fontWeight:600,
+            display:"flex",alignItems:"center",gap:6,flexShrink:0,
+          }}>
+            <span>{t.icon}</span><span>{t.label}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* Tab content */}
+      <div style={{padding:"16px",maxWidth:800,margin:"0 auto"}} className="tab-content">
+        {tab === 0 && <TabCommand state={state} setState={setState} addXP={addXP} unlockAch={unlockAch} todayPnl={todayPnl} xpInLevel={xpInLevel} level={level} rank={rank} fmt={fmt} pnlColor={pnlColor} pnlGlow={pnlGlow} />}
+        {tab === 1 && <TabDashboard trades={trades} wins={wins} losses={losses} be={be} totalPnl={totalPnl} winRate={winRate} avgWin={avgWin} avgLoss={avgLoss} profitFactor={profitFactor} expectancy={expectancy} rr={rr} state={state} setState={setState} fmt={fmt} pnlColor={pnlColor} pnlGlow={pnlGlow} />}
+        {tab === 2 && <TabTrading state={state} setState={setState} addXP={addXP} unlockAch={unlockAch} todayPnl={todayPnl} totalPnl={totalPnl} dailyDDPct={dailyDDPct} totalDDPct={totalDDPct} chProfitTarget={chProfitTarget} chMaxDaily={chMaxDaily} chMaxTotal={chMaxTotal} fmt={fmt} pnlColor={pnlColor} pnlGlow={pnlGlow} />}
+        {tab === 3 && <TabBody state={state} setState={setState} addXP={addXP} unlockAch={unlockAch} />}
+        {tab === 4 && <TabFanDuel state={state} setState={setState} addXP={addXP} bets={bets} betWinRate={betWinRate} totalWagered={totalWagered} betPnl={betPnl} betRoi={betRoi} fmt={fmt} pnlColor={pnlColor} />}
+        {tab === 5 && <TabVault state={state} setState={setState} addXP={addXP} unlockAch={unlockAch} income={income} expenses={expenses} netIncome={netIncome} savings={savings} fmt={fmt} pnlColor={pnlColor} />}
+        {tab === 6 && <TabSystem state={state} setState={setState} addXP={addXP} unlockAch={unlockAch} />}
+      </div>
+    </div>
+  )}
+</>
+```
+
+);
+}
+
+// ─── TAB 1: COMMAND ──────────────────────────────────────────────────────────
+function TabCommand({ state, setState, addXP, unlockAch, todayPnl, xpInLevel, level, rank, fmt, pnlColor, pnlGlow }) {
+const now = new Date();
+const dateStr = now.toLocaleDateString(“en-US”,{weekday:“long”,month:“long”,day:“numeric”,year:“numeric”});
+
+const quests = [
+{ id:“q1”, label:“Write your pre-session plan”, xp:35, cat:“TRADING” },
+{ id:“q2”, label:“Review yesterday’s journal”, xp:20, cat:“TRADING” },
+{ id:“q3”, label:“Complete morning workout”, xp:40, cat:“FITNESS” },
+{ id:“q4”, label:“Log at least 1 trade”, xp:35, cat:“TRADING” },
+{ id:“q5”, label:“Write end-of-day debrief”, xp:20, cat:“TRADING” },
+{ id:“q6”, label:“Review bet slate”, xp:15, cat:“BETTING” },
+];
+
+const moods = [“😞”,“😐”,“🙂”,“😊”,“🔥”];
+
+return (
+<div style={{display:“flex”,flexDirection:“column”,gap:14}}>
+{/* Hero card */}
+<div className=“card” style={{
+background:“radial-gradient(ellipse at top left, rgba(0,230,118,0.08) 0%, #1A1A1A 60%)”,
+borderColor:“rgba(0,230,118,0.15)”,
+}}>
+<div style={{fontFamily:”‘Cormorant Garamond’,serif”,fontSize:32,fontWeight:700,marginBottom:4}}>
+Good morning.
+</div>
+<div className=“mono” style={{color:”#666”,fontSize:12,marginBottom:8}}>{dateStr}</div>
+<div style={{color:”#BBBBBB”,fontSize:14}}>The market is live. What’s your edge today?</div>
+</div>
+
+```
+  {/* Check-in */}
+  <div className="card">
+    <div style={{fontWeight:700,marginBottom:14,letterSpacing:1,fontSize:13,color:"#BBBBBB"}}>MORNING CHECK-IN</div>
+    <div style={{marginBottom:12}}>
+      <div style={{fontSize:12,color:"#666",marginBottom:8}} className="mono">ENERGY LEVEL</div>
+      <div style={{display:"flex",gap:8}}>
+        {[1,2,3,4,5].map(e => (
+          <button key={e} className="btn" onClick={() => setState(s=>({...s,checkinEnergy:e}))}
+            style={{
+              flex:1,padding:"8px 0",fontSize:14,fontWeight:700,
+              background: state.checkinEnergy===e ? "#00E676" : "rgba(255,255,255,0.06)",
+              color: state.checkinEnergy===e ? "#000" : "#BBBBBB",
+            }}>{e}</button>
+        ))}
+      </div>
+    </div>
+    <div style={{marginBottom:12}}>
+      <div style={{fontSize:12,color:"#666",marginBottom:8}} className="mono">MOOD</div>
+      <div style={{display:"flex",gap:8}}>
+        {moods.map(m => (
+          <button key={m} className="btn" onClick={() => setState(s=>({...s,checkinMood:m}))}
+            style={{
+              flex:1,fontSize:20,padding:"6px 0",
+              background: state.checkinMood===m ? "rgba(0,230,118,0.2)" : "rgba(255,255,255,0.04)",
+              border: state.checkinMood===m ? "1px solid #00E676" : "1px solid transparent",
+            }}>
+            {m}
+          </button>
+        ))}
+      </div>
+    </div>
+    <div style={{display:"flex",gap:10}}>
+      <div style={{flex:1}}>
+        <div style={{fontSize:12,color:"#666",marginBottom:6}} className="mono">PRIORITY 1</div>
+        <input value={state.checkinP1||""} onChange={e=>setState(s=>({...s,checkinP1:e.target.value}))} placeholder="Top priority..." />
+      </div>
+      <div style={{flex:1}}>
+        <div style={{fontSize:12,color:"#666",marginBottom:6}} className="mono">PRIORITY 2</div>
+        <input value={state.checkinP2||""} onChange={e=>setState(s=>({...s,checkinP2:e.target.value}))} placeholder="Second priority..." />
+      </div>
+    </div>
+  </div>
+
+  {/* Daily Quests */}
+  <div className="card">
+    <div style={{fontWeight:700,marginBottom:14,letterSpacing:1,fontSize:13,color:"#BBBBBB"}}>DAILY QUESTS</div>
+    <div style={{display:"flex",flexDirection:"column",gap:8}}>
+      {quests.map(q => {
+        const done = (state.questsDone||{})[q.id];
+        return (
+          <div key={q.id} onClick={() => {
+            if (done) return;
+            setState(s=>({...s,questsDone:{...(s.questsDone||{}), [q.id]:true}}));
+            addXP(q.xp);
+          }} style={{
+            display:"flex",alignItems:"center",gap:12,
+            padding:"10px 12px",borderRadius:10,cursor: done ? "default" : "pointer",
+            background: done ? "rgba(0,230,118,0.06)" : "rgba(255,255,255,0.03)",
+            borderLeft: done ? "2px solid #00E676" : "2px solid transparent",
+            opacity: done ? 0.7 : 1,transition:"all 0.2s",
+          }}>
+            <div style={{
+              width:20,height:20,borderRadius:"50%",border:"2px solid",
+              borderColor: done?"#00E676":"#444",
+              background: done?"#00E676":"transparent",
+              display:"flex",alignItems:"center",justifyContent:"center",
+              fontSize:11,color:"#000",flexShrink:0,
+            }}>{done?"✓":""}</div>
+            <div style={{flex:1}}>
+              <div style={{fontSize:14,color: done?"#BBBBBB":"#fff",textDecoration:done?"line-through":"none"}}>{q.label}</div>
+            </div>
+            <div style={{display:"flex",gap:6,alignItems:"center"}}>
+              <span className="mono" style={{fontSize:10,color:"#444",letterSpacing:1}}>{q.cat}</span>
+              <span className="mono" style={{fontSize:11,color:"#FFD700"}}>+{q.xp}</span>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  </div>
+
+  {/* Stat cards */}
+  <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+    <div className="card" style={{textAlign:"center"}}>
+      <div className="mono" style={{fontSize:11,color:"#666",letterSpacing:2,marginBottom:8}}>TODAY'S P&L</div>
+      <div className="mono" style={{
+        fontSize:28,fontWeight:700,
+        color:pnlColor(todayPnl),
+        textShadow:pnlGlow(todayPnl),
+      }}>{fmt(todayPnl)}</div>
+    </div>
+    <div className="card" style={{textAlign:"center"}}>
+      <div className="mono" style={{fontSize:11,color:"#666",letterSpacing:2,marginBottom:6}}>XP PROGRESS</div>
+      <div className="mono" style={{fontSize:24,fontWeight:700,color:"#FFD700",marginBottom:8}}>
+        {xpInLevel}<span style={{fontSize:14,color:"#666"}}>/500</span>
+      </div>
+      <div style={{height:4,background:"rgba(255,255,255,0.08)",borderRadius:2}}>
+        <div style={{
+          height:"100%",width:`${(xpInLevel/500)*100}%`,
+          background:"#FFD700",borderRadius:2,
+          boxShadow:"0 0 8px rgba(255,215,0,0.5)",
+          transition:"width 0.4s",
+        }}/>
+      </div>
+      <div style={{fontSize:12,color:rank.color,marginTop:6,fontFamily:"monospace"}}>{rank.name} · LVL {level}</div>
+    </div>
+  </div>
+</div>
+```
+
+);
+}
+
+// ─── TAB 2: DASHBOARD ────────────────────────────────────────────────────────
+function TabDashboard({ trades, wins, losses, be, totalPnl, winRate, avgWin, avgLoss, profitFactor, expectancy, rr, state, setState, fmt, pnlColor, pnlGlow }) {
+const [showMonth, setShowMonth] = useState(new Date().getMonth());
+const [showYear, setShowYear] = useState(new Date().getFullYear());
+
+const statBox = (label, value, color=”#fff”, sub=””) => (
+<div className=“card” style={{textAlign:“center”,padding:“14px 10px”}}>
+<div className=“mono” style={{fontSize:10,color:”#666”,letterSpacing:1.5,marginBottom:6}}>{label}</div>
+<div className=“mono” style={{fontSize:18,fontWeight:700,color,textShadow:color!==”#fff”?`0 0 15px ${color}44`:“none”}}>{value}</div>
+{sub && <div style={{fontSize:11,color:”#444”,marginTop:2}}>{sub}</div>}
+</div>
+);
+
+// Calendar
+const firstDay = new Date(showYear, showMonth, 1).getDay();
+const daysInMonth = new Date(showYear, showMonth+1, 0).getDate();
+const adjusted = firstDay === 0 ? 6 : firstDay - 1; // Mon-start
+
+const dayPnls = {};
+trades.forEach(t => {
+const d = new Date(t.date);
+if (d.getMonth()===showMonth && d.getFullYear()===showYear) {
+const key = d.getDate();
+dayPnls[key] = (dayPnls[key]||0) + t.pnl;
+}
+});
+
+const todayDate = new Date();
+
+// Radar scores
+const radarScores = [
+Math.min(100, winRate),
+Math.min(100, profitFactor*33),
+Math.min(100, rr*50),
+Math.min(100, (trades.length/20)*100),
+Math.min(100, totalPnl > 0 ? Math.min(100,(totalPnl/5000)*100) : 0),
+];
+const tradeScore = Math.round(radarScores.reduce((s,v)=>s+v,0)/5);
+
+const recent = […trades].slice(-10).reverse();
+
+return (
+<div style={{display:“flex”,flexDirection:“column”,gap:14}}>
+{/* Top stats */}
+<div style={{display:“grid”,gridTemplateColumns:“repeat(3,1fr)”,gap:8}}>
+{statBox(“TOTAL P&L”, fmt(totalPnl), pnlColor(totalPnl))}
+{statBox(“WIN RATE”, `${winRate.toFixed(1)}%`, winRate>=50?”#00E676”:”#FF4444”)}
+{statBox(“PROFIT FACTOR”, profitFactor.toFixed(2), profitFactor>=1.5?”#00E676”:”#BBBBBB”)}
+{statBox(“EXPECTANCY”, fmt(expectancy), pnlColor(expectancy))}
+{statBox(“AVG WIN”, fmt(avgWin), “#00E676”)}
+{statBox(“AVG LOSS”, `-${fmt(avgLoss)}`, “#FF4444”)}
+</div>
+
+```
+  {/* Calendar */}
+  <div className="card">
+    <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14}}>
+      <button className="btn btn-ghost" style={{padding:"6px 10px"}} onClick={()=>{
+        let m=showMonth-1,y=showYear;
+        if(m<0){m=11;y--;}
+        setShowMonth(m);setShowYear(y);
+      }}>←</button>
+      <div style={{fontWeight:700,fontSize:14}}>{MONTHS[showMonth]} {showYear}</div>
+      <button className="btn btn-ghost" style={{padding:"6px 10px"}} onClick={()=>{
+        let m=showMonth+1,y=showYear;
+        if(m>11){m=0;y++;}
+        setShowMonth(m);setShowYear(y);
+      }}>→</button>
+    </div>
+    <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:3}}>
+      {DAYS.map(d=>(
+        <div key={d} className="mono" style={{textAlign:"center",fontSize:10,color:"#444",padding:"4px 0"}}>{d}</div>
+      ))}
+      {Array.from({length:adjusted}).map((_,i)=><div key={`e${i}`}/>)}
+      {Array.from({length:daysInMonth}).map((_,i)=>{
+        const day=i+1;
+        const pnl=dayPnls[day];
+        const isToday=todayDate.getDate()===day&&todayDate.getMonth()===showMonth&&todayDate.getFullYear()===showYear;
+        const isWeekend=(new Date(showYear,showMonth,day).getDay()===0||new Date(showYear,showMonth,day).getDay()===6);
+        return (
+          <div key={day} style={{
+            minHeight:52,borderRadius:6,padding:"4px 5px",fontSize:12,
+            background: pnl>0?"rgba(0,230,118,0.08)":pnl<0?"rgba(255,68,68,0.08)":"rgba(255,255,255,0.02)",
+            border: isToday?"1px solid #FFD700":pnl>0?"1px solid rgba(0,230,118,0.3)":pnl<0?"1px solid rgba(255,68,68,0.3)":"1px solid rgba(255,255,255,0.04)",
+            opacity: isWeekend&&!pnl?0.5:1,
+          }}>
+            <div className="mono" style={{fontSize:10,color:"#555"}}>{day}</div>
+            {pnl!=null&&<div className="mono" style={{fontSize:10,color:pnlColor(pnl),marginTop:2}}>{fmt(pnl)}</div>}
+          </div>
+        );
+      })}
+    </div>
+  </div>
+
+  {/* Bottom panels */}
+  <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:12}}>
+    {/* Win rate gauge */}
+    <div className="card" style={{textAlign:"center"}}>
+      <div className="mono" style={{fontSize:10,color:"#666",letterSpacing:1.5,marginBottom:10}}>WIN RATE</div>
+      <CircularGauge pct={winRate} size={100}/>
+      <div style={{display:"flex",justifyContent:"center",gap:12,marginTop:10}}>
+        <div style={{textAlign:"center"}}>
+          <div className="mono" style={{fontSize:13,color:"#00E676",fontWeight:700}}>{wins.length}</div>
+          <div style={{fontSize:10,color:"#444"}}>W</div>
+        </div>
+        <div style={{textAlign:"center"}}>
+          <div className="mono" style={{fontSize:13,color:"#FF4444",fontWeight:700}}>{losses.length}</div>
+          <div style={{fontSize:10,color:"#444"}}>L</div>
+        </div>
+        <div style={{textAlign:"center"}}>
+          <div className="mono" style={{fontSize:13,color:"#666",fontWeight:700}}>{be.length}</div>
+          <div style={{fontSize:10,color:"#444"}}>BE</div>
+        </div>
+      </div>
+    </div>
+
+    {/* R:R */}
+    <div className="card" style={{textAlign:"center"}}>
+      <div className="mono" style={{fontSize:10,color:"#666",letterSpacing:1.5,marginBottom:6}}>AVG WIN/LOSS</div>
+      <div style={{fontFamily:"'Cormorant Garamond',serif",fontSize:36,fontWeight:700,color:"#00E676",marginBottom:4}}>
+        {rr.toFixed(1)}R
+      </div>
+      <div className="mono" style={{fontSize:10,color:"#444",marginBottom:10}}>TARGET: 2.0R</div>
+      <div style={{marginBottom:6}}>
+        <div style={{fontSize:10,color:"#00E676",marginBottom:3}} className="mono">WIN {fmt(avgWin)}</div>
+        <div style={{height:4,background:"rgba(255,255,255,0.06)",borderRadius:2}}>
+          <div style={{height:"100%",width:`${Math.min(100,(avgWin/(avgWin+avgLoss||1))*100)}%`,background:"#00E676",borderRadius:2}}/>
+        </div>
+      </div>
+      <div>
+        <div style={{fontSize:10,color:"#FF4444",marginBottom:3}} className="mono">LOSS {fmt(avgLoss)}</div>
+        <div style={{height:4,background:"rgba(255,255,255,0.06)",borderRadius:2}}>
+          <div style={{height:"100%",width:`${Math.min(100,(avgLoss/(avgWin+avgLoss||1))*100)}%`,background:"#FF4444",borderRadius:2}}/>
+        </div>
+      </div>
+    </div>
+
+    {/* Radar */}
+    <div className="card" style={{textAlign:"center"}}>
+      <div className="mono" style={{fontSize:10,color:"#666",letterSpacing:1.5,marginBottom:6}}>TRADE SCORE</div>
+      <RadarChart scores={radarScores} size={140}/>
+      <div className="mono" style={{fontSize:22,fontWeight:700,color:"#00E676",marginTop:4}}>{tradeScore}<span style={{fontSize:13,color:"#444"}}>/100</span></div>
+    </div>
+  </div>
+
+  {/* Recent trades */}
+  <div className="card">
+    <div style={{fontWeight:700,marginBottom:14,letterSpacing:1,fontSize:13,color:"#BBBBBB"}}>RECENT TRADES</div>
+    {recent.length===0&&<div style={{color:"#444",textAlign:"center",padding:20}}>No trades yet</div>}
+    <div style={{display:"flex",flexDirection:"column",gap:6}}>
+      {recent.map((t,i)=>(
+        <div key={i} style={{
+          display:"flex",alignItems:"center",gap:8,padding:"8px 10px",borderRadius:8,
+          background:"rgba(255,255,255,0.02)",
+          borderLeft:`2px solid ${t.pnl>=0?"#00E676":"#FF4444"}`,
+          fontSize:12,
+        }}>
+          <span className="mono" style={{color:"#888",fontSize:11,background:"#222",padding:"2px 6px",borderRadius:4}}>{t.instrument}</span>
+          <span style={{
+            fontSize:10,padding:"2px 6px",borderRadius:4,fontFamily:"monospace",fontWeight:700,
+            background:t.direction==="LONG"?"rgba(0,230,118,0.15)":"rgba(255,68,68,0.15)",
+            color:t.direction==="LONG"?"#00E676":"#FF4444",
+          }}>{t.direction}</span>
+          <span style={{color:"#666",flex:1,fontSize:11}}>{t.entry}→{t.exit} · {t.contracts}c</span>
+          <span className="mono" style={{color:"#444",fontSize:10}}>{new Date(t.date).toLocaleDateString()}</span>
+          <span className="mono" style={{
+            color:pnlColor(t.pnl),fontWeight:700,
+            textShadow:t.pnl>0?"0 0 8px rgba(0,230,118,0.5)":"0 0 8px rgba(255,68,68,0.5)",
+          }}>{fmt(t.pnl)}</span>
+        </div>
+      ))}
+    </div>
+  </div>
+</div>
+```
+
+);
+}
+
+// ─── TAB 3: TRADING ──────────────────────────────────────────────────────────
+function TabTrading({ state, setState, addXP, unlockAch, todayPnl, totalPnl, dailyDDPct, totalDDPct, chProfitTarget, chMaxDaily, chMaxTotal, fmt, pnlColor, pnlGlow }) {
+const [calcInst, setCalcInst] = useState(“ES”);
+const [calcRisk, setCalcRisk] = useState(“1”);
+const [calcStop, setCalcStop] = useState(“4”);
+const [tradeForm, setTradeForm] = useState({
+instrument:“ES”,direction:“LONG”,entry:””,exit:””,contracts:“1”,session:“RTH Open”,setup:“BPB”,notes:””,psychTags:[],
+});
+const [showChConfig, setShowChConfig] = useState(false);
+const [journalText, setJournalText] = useState(state.journal||””);
+const [planText, setPlanText] = useState(state.plan||{bias:””,levels:””});
+
+const inst = INSTRUMENTS[calcInst];
+const accountSize = state.challenge?.size || 50000;
+const riskDollars = (accountSize * Number(calcRisk)) / 100;
+const stopTicks = Number(calcStop) || 1;
+const lossPerContract = stopTicks * inst.tickVal;
+const maxContracts = lossPerContract > 0 ? Math.floor(riskDollars / lossPerContract) : 0;
+
+// Live P&L preview
+const ti = INSTRUMENTS[tradeForm.instrument];
+let previewPnl = null;
+if (tradeForm.entry && tradeForm.exit && ti) {
+const ticks = (Number(tradeForm.exit) - Number(tradeForm.entry)) / ti.tick;
+const raw = tradeForm.direction===“LONG” ? ticks * ti.tickVal * Number(tradeForm.contracts||1) : -ticks * ti.tickVal * Number(tradeForm.contracts||1);
+previewPnl = { dollars: raw, ticks: tradeForm.direction===“LONG”?ticks:-ticks };
+}
+
+const logTrade = () => {
+if (!tradeForm.entry || !tradeForm.exit) return;
+const ti2 = INSTRUMENTS[tradeForm.instrument];
+const ticks = (Number(tradeForm.exit)-Number(tradeForm.entry))/ti2.tick;
+const pnl = tradeForm.direction===“LONG” ? ticks*ti2.tickVal*Number(tradeForm.contracts||1) : -ticks*ti2.tickVal*Number(tradeForm.contracts||1);
+const newTrade = {…tradeForm, pnl, date:new Date().toISOString(), ticks: tradeForm.direction===“LONG”?ticks:-ticks};
+setState(s=>{
+const updated = […(s.trades||[]), newTrade];
+return {…s, trades:updated};
+});
+addXP(35);
+unlockAch(“first_trade”);
+setTradeForm({instrument:“ES”,direction:“LONG”,entry:””,exit:””,contracts:“1”,session:“RTH Open”,setup:“BPB”,notes:””,psychTags:[]});
+};
+
+const rules = [
+“Only trade A+ setups at key levels”,
+“Max 3 trades per session”,
+“Stop trading after 2 consecutive losses”,
+“No trades during first 5 min of RTH”,
+“Risk max 1% per trade”,
+“Journal every trade before closing platform”,
+];
+
+const ch = state.challenge || {};
+
+return (
+<div style={{display:“flex”,flexDirection:“column”,gap:14}}>
+{/* Hero P&L */}
+<div className=“card” style={{textAlign:“center”,background:“radial-gradient(ellipse at center,rgba(0,230,118,0.06) 0%,#1A1A1A 70%)”}}>
+<div className=“mono” style={{fontSize:11,color:”#666”,letterSpacing:2,marginBottom:4}}>CHALLENGE P&L</div>
+<div className=“mono” style={{
+fontSize:50,fontWeight:700,
+color:pnlColor(totalPnl),textShadow:pnlGlow(totalPnl),
+lineHeight:1,marginBottom:8,
+}}>{fmt(totalPnl)}</div>
+<div className="mono" style={{color:pnlColor(todayPnl),fontSize:16}}>TODAY: {fmt(todayPnl)}</div>
+</div>
+
+```
+  {/* Danger banners */}
+  {dailyDDPct > 70 && (
+    <div style={{background:"rgba(255,68,68,0.15)",border:"1px solid #FF4444",borderRadius:10,padding:"10px 14px",color:"#FF4444",fontFamily:"monospace",fontSize:13,fontWeight:700}}>
+      ⚠ DAILY DRAWDOWN AT {dailyDDPct.toFixed(0)}% — STOP TRADING
+    </div>
+  )}
+  {totalDDPct > 70 && (
+    <div style={{background:"rgba(255,68,68,0.15)",border:"1px solid #FF4444",borderRadius:10,padding:"10px 14px",color:"#FF4444",fontFamily:"monospace",fontSize:13,fontWeight:700}}>
+      ⚠ TOTAL DRAWDOWN AT {totalDDPct.toFixed(0)}% — RISK MANAGEMENT ALERT
+    </div>
+  )}
+
+  {/* Position Size Calculator */}
+  <div className="card" style={{border:"1px solid rgba(0,230,118,0.3)"}}>
+    <div style={{fontWeight:700,marginBottom:14,letterSpacing:1,fontSize:13,color:"#00E676"}}>⚡ POSITION SIZE CALCULATOR</div>
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10,marginBottom:12}}>
+      <div>
+        <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>INSTRUMENT</div>
+        <select value={calcInst} onChange={e=>setCalcInst(e.target.value)}>
+          {Object.keys(INSTRUMENTS).map(k=><option key={k}>{k}</option>)}
+        </select>
+      </div>
+      <div>
+        <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>RISK %</div>
+        <input type="number" value={calcRisk} onChange={e=>setCalcRisk(e.target.value)} step="0.1" min="0.1" max="5"/>
+      </div>
+      <div>
+        <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>STOP (TICKS)</div>
+        <input type="number" value={calcStop} onChange={e=>setCalcStop(e.target.value)} min="1"/>
+      </div>
+    </div>
+    <div style={{
+      background:"#141414",borderRadius:10,padding:"14px",
+      borderLeft:"3px solid #00E676",
+    }}>
+      <div className="mono" style={{fontSize:10,color:"#666",marginBottom:4}}>MAX CONTRACTS</div>
+      <div className="mono" style={{
+        fontSize:52,fontWeight:700,color:"#00E676",lineHeight:1,
+        textShadow:"0 0 20px rgba(0,230,118,0.5)",
+      }}>{maxContracts}</div>
+      <div style={{display:"flex",gap:16,marginTop:8}}>
+        <div className="mono" style={{fontSize:11,color:"#666"}}>Risk: <span style={{color:"#fff"}}>${riskDollars.toFixed(0)}</span></div>
+        <div className="mono" style={{fontSize:11,color:"#666"}}>Loss/contract: <span style={{color:"#FF4444"}}>${lossPerContract.toFixed(2)}</span></div>
+        <div className="mono" style={{fontSize:11,color:"#666"}}>Tick: <span style={{color:"#fff"}}>${inst.tickVal}</span></div>
+      </div>
+    </div>
+  </div>
+
+  {/* Pre-Session Plan */}
+  <div className="card">
+    <div style={{fontWeight:700,marginBottom:14,letterSpacing:1,fontSize:13,color:"#BBBBBB"}}>PRE-SESSION PLAN</div>
+    <div style={{marginBottom:10}}>
+      <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>MARKET BIAS</div>
+      <input value={planText.bias} onChange={e=>setPlanText(p=>({...p,bias:e.target.value}))} placeholder="Bullish / Bearish / Neutral..." />
+    </div>
+    <div style={{marginBottom:12}}>
+      <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>KEY LEVELS</div>
+      <textarea rows={3} value={planText.levels} onChange={e=>setPlanText(p=>({...p,levels:e.target.value}))} placeholder="Support, resistance, POI..." style={{resize:"vertical"}}/>
+    </div>
+    <button className="btn btn-primary" onClick={()=>{
+      setState(s=>({...s,plan:planText}));
+      addXP(35);
+    }}>Save Plan +35 XP</button>
+  </div>
+
+  {/* Challenge Tracker */}
+  <div className="card">
+    <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14}}>
+      <div style={{fontWeight:700,letterSpacing:1,fontSize:13,color:"#BBBBBB"}}>CHALLENGE TRACKER</div>
+      <button className="btn btn-ghost" style={{fontSize:11,padding:"4px 10px"}} onClick={()=>setShowChConfig(!showChConfig)}>
+        {showChConfig?"Hide":"Config"}
+      </button>
+    </div>
+
+    {showChConfig && (
+      <div style={{marginBottom:14,display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+        {[
+          ["Firm Name","firm","text"],["Account Size ($)","size","number"],
+          ["Profit Target (%)","target","number"],["Max Daily Loss (%)","dailyLoss","number"],
+          ["Max Total Loss (%)","totalLoss","number"],["Min Trading Days","minDays","number"],
+        ].map(([label,key,type])=>(
+          <div key={key}>
+            <div className="mono" style={{fontSize:10,color:"#666",marginBottom:4}}>{label}</div>
+            <input type={type} value={ch[key]||""} onChange={e=>setState(s=>({...s,challenge:{...(s.challenge||{}), [key]:e.target.value}}))}/>
+          </div>
+        ))}
+      </div>
+    )}
+
+    <div style={{display:"grid",gridTemplateColumns:"repeat(2,1fr)",gap:10,marginBottom:14}}>
+      {[
+        {label:"ACCOUNT SIZE",val:`$${Number(ch.size||50000).toLocaleString()}`,color:"#fff"},
+        {label:"PROFIT TARGET",val:`$${chProfitTarget.toFixed(0)}`,color:"#00E676"},
+        {label:"MAX DAILY DD",val:`$${chMaxDaily.toFixed(0)}`,color:"#FF4444"},
+        {label:"MAX TOTAL DD",val:`$${chMaxTotal.toFixed(0)}`,color:"#FF4444"},
+      ].map(({label,val,color})=>(
+        <div key={label} className="card" style={{padding:"10px",textAlign:"center",background:"#141414"}}>
+          <div className="mono" style={{fontSize:9,color:"#555",marginBottom:4}}>{label}</div>
+          <div className="mono" style={{fontSize:16,fontWeight:700,color}}>{val}</div>
+        </div>
+      ))}
+    </div>
+
+    <Meter label="Profit Progress" pct={Math.min(100,Math.max(0,(totalPnl/chProfitTarget)*100))} color="#00E676" val={`${fmt(totalPnl)} / ${fmt(chProfitTarget)}`}/>
+    <div style={{marginTop:8}}><Meter label="Daily Drawdown" pct={dailyDDPct} color={dailyDDPct>70?"#FF4444":"#FFD700"} val={`${dailyDDPct.toFixed(1)}%`}/></div>
+    <div style={{marginTop:8}}><Meter label="Total Drawdown" pct={totalDDPct} color={totalDDPct>70?"#FF4444":"#FFD700"} val={`${totalDDPct.toFixed(1)}%`}/></div>
+  </div>
+
+  {/* Pre-Trade Checklist */}
+  <div className="card">
+    <div style={{fontWeight:700,marginBottom:14,letterSpacing:1,fontSize:13,color:"#BBBBBB"}}>PRE-TRADE CHECKLIST</div>
+    <div style={{display:"flex",flexDirection:"column",gap:6,marginBottom:12}}>
+      {rules.map((r,i)=>{
+        const checked = (state.rulesChecked||{})[i];
+        return (
+          <div key={i} onClick={()=>setState(s=>({...s,rulesChecked:{...(s.rulesChecked||{}),[i]:!checked}}))} style={{
+            display:"flex",alignItems:"center",gap:10,padding:"8px 10px",borderRadius:8,cursor:"pointer",
+            background:checked?"rgba(0,230,118,0.06)":"rgba(255,255,255,0.02)",
+            borderLeft:checked?"2px solid #00E676":"2px solid transparent",transition:"all 0.2s",
+          }}>
+            <div style={{
+              width:16,height:16,border:"2px solid",borderColor:checked?"#00E676":"#444",
+              borderRadius:3,background:checked?"#00E676":"transparent",
+              display:"flex",alignItems:"center",justifyContent:"center",fontSize:10,color:"#000",flexShrink:0,
+            }}>{checked?"✓":""}</div>
+            <div style={{fontSize:13,color:checked?"#BBBBBB":"#fff"}}>{r}</div>
+          </div>
+        );
+      })}
+    </div>
+    <div style={{display:"flex",gap:8}}>
+      <button className="btn btn-ghost" style={{flex:1}} onClick={()=>setState(s=>({...s,rulesChecked:{}}))}>Reset</button>
+      <button className="btn btn-ghost" style={{flex:1}} onClick={()=>setState(s=>({...s,rulesChecked:Object.fromEntries(rules.map((_,i)=>[i,true]))}))}>Check All</button>
+    </div>
+  </div>
+
+  {/* Log Trade Form */}
+  <div className="card">
+    <div style={{fontWeight:700,marginBottom:14,letterSpacing:1,fontSize:13,color:"#BBBBBB"}}>LOG FUTURES TRADE</div>
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10}}>
+      <div>
+        <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>INSTRUMENT</div>
+        <select value={tradeForm.instrument} onChange={e=>setTradeForm(f=>({...f,instrument:e.target.value}))}>
+          {Object.keys(INSTRUMENTS).map(k=><option key={k}>{k}</option>)}
+        </select>
+      </div>
+      <div>
+        <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>DIRECTION</div>
+        <div style={{display:"flex",gap:8}}>
+          {["LONG","SHORT"].map(d=>(
+            <button key={d} className="btn" onClick={()=>setTradeForm(f=>({...f,direction:d}))} style={{
+              flex:1,
+              background:tradeForm.direction===d?(d==="LONG"?"rgba(0,230,118,0.2)":"rgba(255,68,68,0.2)"):"rgba(255,255,255,0.05)",
+              color:tradeForm.direction===d?(d==="LONG"?"#00E676":"#FF4444"):"#666",
+              border:tradeForm.direction===d?`1px solid ${d==="LONG"?"#00E676":"#FF4444"}`:"1px solid transparent",
+              fontWeight:700,fontSize:12,
+            }}>{d}</button>
+          ))}
+        </div>
+      </div>
+    </div>
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10,marginBottom:10}}>
+      {[["ENTRY","entry"],["EXIT","exit"],["CONTRACTS","contracts"]].map(([label,key])=>(
+        <div key={key}>
+          <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>{label}</div>
+          <input type="number" value={tradeForm[key]} onChange={e=>setTradeForm(f=>({...f,[key]:e.target.value}))} step={key==="contracts"?"1":"0.25"}/>
+        </div>
+      ))}
+    </div>
+
+    {/* Live P&L preview */}
+    {previewPnl !== null && (
+      <div style={{
+        marginBottom:10,padding:"10px 14px",borderRadius:8,
+        background: previewPnl.dollars >= 0 ? "rgba(0,230,118,0.08)" : "rgba(255,68,68,0.08)",
+        borderLeft:`3px solid ${previewPnl.dollars>=0?"#00E676":"#FF4444"}`,
+      }}>
+        <div className="mono" style={{fontSize:10,color:"#666",marginBottom:4}}>LIVE P&L PREVIEW</div>
+        <div style={{display:"flex",gap:16,alignItems:"center"}}>
+          <div className="mono" style={{
+            fontSize:22,fontWeight:700,
+            color:pnlColor(previewPnl.dollars),
+            textShadow:previewPnl.dollars>=0?"0 0 15px rgba(0,230,118,0.5)":"0 0 15px rgba(255,68,68,0.5)",
+          }}>{fmt(previewPnl.dollars)}</div>
+          <div className="mono" style={{fontSize:13,color:"#666"}}>{previewPnl.ticks.toFixed(1)} ticks</div>
+        </div>
+      </div>
+    )}
+
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10}}>
+      <div>
+        <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>SESSION</div>
+        <select value={tradeForm.session} onChange={e=>setTradeForm(f=>({...f,session:e.target.value}))}>
+          {SESSIONS.map(s=><option key={s}>{s}</option>)}
+        </select>
+      </div>
+      <div>
+        <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>SETUP</div>
+        <select value={tradeForm.setup} onChange={e=>setTradeForm(f=>({...f,setup:e.target.value}))}>
+          {SETUPS.map(s=><option key={s}>{s}</option>)}
+        </select>
+      </div>
+    </div>
+
+    {/* Psychology tags */}
+    <div style={{marginBottom:10}}>
+      <div className="mono" style={{fontSize:10,color:"#666",marginBottom:8}}>PSYCHOLOGY</div>
+      <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
+        {PSYCH_TAGS.map(t=>{
+          const sel=(tradeForm.psychTags||[]).includes(t.label);
+          return (
+            <button key={t.label} className="btn" onClick={()=>setTradeForm(f=>({
+              ...f,
+              psychTags:sel?f.psychTags.filter(x=>x!==t.label):[...(f.psychTags||[]),t.label]
+            }))} style={{
+              padding:"5px 10px",fontSize:12,
+              background:sel?(t.good?"rgba(0,230,118,0.15)":"rgba(255,68,68,0.15)"):"rgba(255,255,255,0.04)",
+              color:sel?(t.good?"#00E676":"#FF4444"):"#666",
+              border:sel?`1px solid ${t.good?"#00E676":"#FF4444"}`:"1px solid transparent",
+            }}>{t.label}</button>
+          );
+        })}
+      </div>
+    </div>
+
+    <div style={{marginBottom:12}}>
+      <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>NOTES</div>
+      <textarea rows={2} value={tradeForm.notes} onChange={e=>setTradeForm(f=>({...f,notes:e.target.value}))} placeholder="Trade notes..." style={{resize:"vertical"}}/>
+    </div>
+
+    <button className="btn btn-primary" onClick={logTrade} style={{width:"100%"}}>Log Trade +35 XP</button>
+  </div>
+
+  {/* Journal */}
+  <div className="card">
+    <div style={{fontWeight:700,marginBottom:14,letterSpacing:1,fontSize:13,color:"#BBBBBB"}}>TRADING JOURNAL</div>
+    <textarea rows={4} value={journalText} onChange={e=>setJournalText(e.target.value)} placeholder="Reflect on today's session..." style={{marginBottom:10,resize:"vertical"}}/>
+    <button className="btn btn-primary" onClick={()=>{
+      setState(s=>({...s,journal:journalText}));
+      addXP(25);
+    }}>Save Journal +25 XP</button>
+  </div>
+</div>
+```
+
+);
+}
+
+function Meter({ label, pct, color, val }) {
+return (
+<div>
+<div style={{display:“flex”,justifyContent:“space-between”,marginBottom:4}}>
+<div className=“mono” style={{fontSize:11,color:”#666”}}>{label}</div>
+<div className="mono" style={{fontSize:11,color}}>{val}</div>
+</div>
+<div style={{height:6,background:“rgba(255,255,255,0.06)”,borderRadius:3}}>
+<div style={{
+height:“100%”,width:`${Math.min(100,pct)}%`,
+background:color,borderRadius:3,
+boxShadow:`0 0 8px ${color}66`,
+transition:“width 0.5s”,
+}}/>
+</div>
+</div>
+);
+}
+
+// ─── TAB 4: BODY ─────────────────────────────────────────────────────────────
+function TabBody({ state, setState, addXP, unlockAch }) {
+const shuffleWeek = () => {
+const template = WEEK_TEMPLATES[Math.floor(Math.random()*WEEK_TEMPLATES.length)];
+setState(s => ({…s, weekPlan: template, workoutDone:{}}));
+};
+
+const plan = state.weekPlan || null;
+const done = state.workoutDone || {};
+
+const doneCount = plan ? plan.filter((_,i)=>done[i]).length : 0;
+
+const toggleDay = (i) => {
+const wasDown = done[i];
+setState(s => ({…s, workoutDone:{…s.workoutDone, [i]:!wasDown}}));
+if (!wasDown) {
+addXP(40);
+const totalDone = Object.values({…done,[i]:true}).filter(Boolean).length;
+if (totalDone >= 7) unlockAch(“workout_7”);
+}
+};
+
+const metrics = state.metrics || {};
+
+return (
+<div style={{display:“flex”,flexDirection:“column”,gap:14}}>
+{/* Shuffle Week */}
+<div className="card">
+<div style={{display:“flex”,alignItems:“center”,justifyContent:“space-between”,marginBottom:14}}>
+<div>
+<div style={{fontWeight:700,fontSize:15}}>Weekly Training Plan</div>
+<div className=“mono” style={{fontSize:11,color:”#666”,marginTop:2}}>
+{new Date().toLocaleDateString(“en-US”,{month:“short”,day:“numeric”})}
+</div>
+</div>
+<button className=“btn” onClick={shuffleWeek} style={{
+background:“rgba(255,215,0,0.15)”,border:“1px solid #FFD700”,
+color:”#FFD700”,fontWeight:700,fontSize:13,padding:“8px 14px”,
+}}>🔀 Shuffle Week</button>
+</div>
+
+```
+    {plan && (
+      <>
+        <div style={{marginBottom:10}}>
+          <Meter label="Weekly Progress" pct={(doneCount/7)*100} color="#00E676" val={`${doneCount}/7`}/>
+        </div>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:6}}>
+          {plan.map((type,i) => {
+            const wt = WORKOUT_TYPES.find(w=>w.name===type) || WORKOUT_TYPES[4];
+            const isDone = done[i];
+            return (
+              <div key={i} onClick={()=>toggleDay(i)} style={{
+                borderRadius:10,padding:"10px 4px",textAlign:"center",cursor:"pointer",
+                background: isDone?"rgba(0,230,118,0.08)":wt.name==="Rest"?"rgba(255,255,255,0.02)":"rgba(255,255,255,0.04)",
+                border:`1px solid ${isDone?"#00E676":wt.color}33`,
+                position:"relative",transition:"all 0.2s",
+              }}>
+                {isDone && <div style={{position:"absolute",top:4,right:4,fontSize:10,color:"#00E676"}}>✓</div>}
+                <div style={{fontSize:11,color:"#555",marginBottom:4}} className="mono">{DAYS[i]}</div>
+                <div style={{fontSize:18,marginBottom:4}}>{wt.icon}</div>
+                <div style={{fontSize:10,color:wt.color,fontWeight:700}}>{wt.name}</div>
+              </div>
+            );
+          })}
+        </div>
+      </>
+    )}
+
+    {!plan && (
+      <div style={{textAlign:"center",padding:"20px",color:"#444"}}>
+        <div style={{fontSize:32,marginBottom:8}}>🔀</div>
+        <div>Tap Shuffle Week to generate your plan</div>
+      </div>
+    )}
+  </div>
+
+  {/* Exercise Guide */}
+  <div className="card">
+    <div style={{fontWeight:700,marginBottom:12,letterSpacing:1,fontSize:13,color:"#BBBBBB"}}>EXERCISE GUIDE</div>
+    <div style={{display:"flex",flexDirection:"column",gap:8}}>
+      {WORKOUT_TYPES.map(wt=>(
+        <div key={wt.name} style={{
+          display:"flex",alignItems:"center",gap:12,padding:"10px 12px",borderRadius:8,
+          background:"rgba(255,255,255,0.02)",borderLeft:`2px solid ${wt.color}`,
+        }}>
+          <span style={{fontSize:20}}>{wt.icon}</span>
+          <div>
+            <div style={{fontWeight:700,color:wt.color,fontSize:13}}>{wt.name}</div>
+            <div style={{color:"#666",fontSize:12}}>{wt.desc}</div>
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+
+  {/* Body Metrics */}
+  <div className="card">
+    <div style={{fontWeight:700,marginBottom:14,letterSpacing:1,fontSize:13,color:"#BBBBBB"}}>BODY METRICS</div>
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10}}>
+      {[["WEIGHT (lbs)","weight"],["SLEEP (hrs)","sleep"],["WATER (oz)","water"]].map(([label,key])=>(
+        <div key={key}>
+          <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>{label}</div>
+          <input type="number" value={metrics[key]||""} onChange={e=>setState(s=>({...s,metrics:{...(s.metrics||{}),[key]:e.target.value}}))} placeholder="0"/>
+        </div>
+      ))}
+    </div>
+  </div>
+</div>
+```
+
+);
+}
+
+// ─── TAB 5: FANDUEL ──────────────────────────────────────────────────────────
+function TabFanDuel({ state, setState, addXP, bets, betWinRate, totalWagered, betPnl, betRoi, fmt, pnlColor }) {
+const [betForm, setBetForm] = useState({sport:“NBA”,type:“Moneyline”,matchup:””,odds:””,wager:””});
+
+const addBet = () => {
+if (!betForm.matchup || !betForm.wager) return;
+const newBet = {…betForm, id:Date.now(), result:null, date:new Date().toISOString()};
+setState(s=>({…s,bets:[…(s.bets||[]),newBet]}));
+addXP(10);
+setBetForm({sport:“NBA”,type:“Moneyline”,matchup:””,odds:””,wager:””});
+};
+
+const resolveBet = (id, result) => {
+setState(s=>({…s,bets:s.bets.map(b=>b.id===id?{…b,result}:b)}));
+if (result===“WIN”) addXP(30);
+};
+
+return (
+<div style={{display:“flex”,flexDirection:“column”,gap:14}}>
+{/* Hero */}
+<div className=“card” style={{
+background:“radial-gradient(ellipse at top,rgba(0,230,118,0.06) 0%,#1A1A1A 60%)”,
+textAlign:“center”,
+}}>
+<div className=“mono” style={{fontSize:11,color:”#666”,letterSpacing:2,marginBottom:6}}>NET P&L</div>
+<div className=“mono” style={{
+fontSize:42,fontWeight:700,color:pnlColor(betPnl),
+textShadow:`0 0 20px ${betPnl>=0?"rgba(0,230,118,0.4)":"rgba(255,68,68,0.4)"}`,
+marginBottom:6,
+}}>{betPnl>=0?”+”:””}{fmt(betPnl)}</div>
+<div className=“mono” style={{fontSize:13,color:”#666”}}>
+BANKROLL: <span style={{color:”#fff”}}>${Number(state.bankroll||0).toLocaleString()}</span>
+</div>
+</div>
+
+```
+  {/* Stats */}
+  <div style={{display:"grid",gridTemplateColumns:"repeat(2,1fr)",gap:10}}>
+    {[
+      {label:"WIN RATE",val:`${betWinRate.toFixed(1)}%`,color:betWinRate>=52.4?"#00E676":"#FF4444"},
+      {label:"TOTAL BETS",val:bets.length,color:"#fff"},
+      {label:"WAGERED",val:fmt(totalWagered),color:"#BBBBBB"},
+      {label:"ROI",val:`${betRoi.toFixed(1)}%`,color:pnlColor(betRoi)},
+    ].map(({label,val,color})=>(
+      <div key={label} className="card" style={{textAlign:"center",padding:"12px"}}>
+        <div className="mono" style={{fontSize:10,color:"#555",marginBottom:6}}>{label}</div>
+        <div className="mono" style={{fontSize:18,fontWeight:700,color}}>{val}</div>
+      </div>
+    ))}
+  </div>
+
+  {/* Bankroll input */}
+  <div className="card">
+    <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>UPDATE BANKROLL</div>
+    <input type="number" value={state.bankroll||""} onChange={e=>setState(s=>({...s,bankroll:e.target.value}))} placeholder="0.00"/>
+  </div>
+
+  {/* Log Bet */}
+  <div className="card">
+    <div style={{fontWeight:700,marginBottom:14,letterSpacing:1,fontSize:13,color:"#BBBBBB"}}>LOG BET</div>
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10}}>
+      <div>
+        <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>SPORT</div>
+        <select value={betForm.sport} onChange={e=>setBetForm(f=>({...f,sport:e.target.value}))}>
+          {["NBA","NFL","MLB","NHL","UFC","NCAAB","NCAAF","Soccer","Other"].map(s=><option key={s}>{s}</option>)}
+        </select>
+      </div>
+      <div>
+        <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>BET TYPE</div>
+        <select value={betForm.type} onChange={e=>setBetForm(f=>({...f,type:e.target.value}))}>
+          {["Moneyline","Spread","Over-Under","Parlay","Prop","SGP"].map(s=><option key={s}>{s}</option>)}
+        </select>
+      </div>
+    </div>
+    <div style={{marginBottom:10}}>
+      <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>MATCHUP</div>
+      <input value={betForm.matchup} onChange={e=>setBetForm(f=>({...f,matchup:e.target.value}))} placeholder="Team A vs Team B..."/>
+    </div>
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:12}}>
+      <div>
+        <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>ODDS (American)</div>
+        <input type="number" value={betForm.odds} onChange={e=>setBetForm(f=>({...f,odds:e.target.value}))} placeholder="-110"/>
+      </div>
+      <div>
+        <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>WAGER ($)</div>
+        <input type="number" value={betForm.wager} onChange={e=>setBetForm(f=>({...f,wager:e.target.value}))} placeholder="0.00"/>
+      </div>
+    </div>
+    <button className="btn btn-primary" onClick={addBet} style={{width:"100%"}}>Add Bet +10 XP</button>
+  </div>
+
+  {/* Bet slip */}
+  <div className="card">
+    <div style={{fontWeight:700,marginBottom:14,letterSpacing:1,fontSize:13,color:"#BBBBBB"}}>BET SLIP</div>
+    {bets.length===0&&<div style={{color:"#444",textAlign:"center",padding:20}}>No bets logged</div>}
+    <div style={{display:"flex",flexDirection:"column",gap:8}}>
+      {[...bets].reverse().map(b=>(
+        <div key={b.id} style={{
+          padding:"10px 12px",borderRadius:8,
+          background:"rgba(255,255,255,0.02)",
+          borderLeft:`2px solid ${b.result==="WIN"?"#00E676":b.result==="LOSS"?"#FF4444":"#444"}`,
+        }}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4}}>
+            <div style={{display:"flex",gap:6}}>
+              <span className="mono" style={{fontSize:10,color:"#666",background:"#222",padding:"2px 6px",borderRadius:4}}>{b.sport}</span>
+              <span className="mono" style={{fontSize:10,color:"#555"}}>{b.type}</span>
+            </div>
+            <div style={{display:"flex",gap:6,alignItems:"center"}}>
+              <span className="mono" style={{fontSize:11,color:"#BBBBBB"}}>{b.odds>0?"+":""}{b.odds}</span>
+              <span className="mono" style={{fontSize:11,color:"#888"}}>${b.wager}</span>
+            </div>
+          </div>
+          <div style={{fontSize:13,color:"#BBBBBB",marginBottom:b.result?0:8}}>{b.matchup}</div>
+          {!b.result && (
+            <div style={{display:"flex",gap:6,marginTop:8}}>
+              <button className="btn" onClick={()=>resolveBet(b.id,"WIN")} style={{flex:1,fontSize:12,background:"rgba(0,230,118,0.1)",color:"#00E676",border:"1px solid rgba(0,230,118,0.3)"}}>WIN +30 XP</button>
+              <button className="btn" onClick={()=>resolveBet(b.id,"LOSS")} style={{flex:1,fontSize:12,background:"rgba(255,68,68,0.1)",color:"#FF4444",border:"1px solid rgba(255,68,68,0.3)"}}>LOSS</button>
+            </div>
+          )}
+          {b.result && (
+            <div style={{marginTop:4}}>
+              <span style={{
+                fontSize:11,fontFamily:"monospace",fontWeight:700,padding:"2px 8px",borderRadius:4,
+                background:b.result==="WIN"?"rgba(0,230,118,0.15)":"rgba(255,68,68,0.15)",
+                color:b.result==="WIN"?"#00E676":"#FF4444",
+              }}>{b.result}</span>
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  </div>
+</div>
+```
+
+);
+}
+
+// ─── TAB 6: VAULT ────────────────────────────────────────────────────────────
+function TabVault({ state, setState, addXP, unlockAch, income, expenses, netIncome, savings, fmt, pnlColor }) {
+const [txnForm, setTxnForm] = useState({type:“income”,amount:””,desc:””});
+const net = netIncome;
+const nw = Number(state.netWorth||0);
+
+const logTxn = () => {
+if (!txnForm.amount) return;
+const t = {…txnForm, id:Date.now(), date:new Date().toISOString()};
+setState(s=>({…s,transactions:[…(s.transactions||[]),t]}));
+addXP(txnForm.type===“savings”?15:10);
+if (savings+Number(txnForm.amount) >= 1000 && txnForm.type===“savings”) unlockAch(“vault_1k”);
+setTxnForm(f=>({…f,amount:””,desc:””}));
+};
+
+const budget60 = income*0.6, budget30 = income*0.3, budget10 = income*0.1;
+
+return (
+<div style={{display:“flex”,flexDirection:“column”,gap:14}}>
+{/* Stats */}
+<div style={{display:“grid”,gridTemplateColumns:“repeat(2,1fr)”,gap:10}}>
+{[
+{label:“INCOME”,val:fmt(income),color:”#00E676”},
+{label:“EXPENSES”,val:fmt(expenses),color:”#FF4444”},
+{label:“NET”,val:fmt(net),color:pnlColor(net)},
+{label:“NET WORTH”,val:fmt(nw),color:”#FFD700”},
+].map(({label,val,color})=>(
+<div key={label} className=“card” style={{textAlign:“center”}}>
+<div className=“mono” style={{fontSize:10,color:”#555”,marginBottom:6}}>{label}</div>
+<div className="mono" style={{fontSize:20,fontWeight:700,color}}>{val}</div>
+</div>
+))}
+</div>
+
+```
+  {/* 60/30/10 */}
+  <div className="card">
+    <div style={{fontWeight:700,marginBottom:14,letterSpacing:1,fontSize:13,color:"#BBBBBB"}}>60/30/10 BUDGET SPLIT</div>
+    <div style={{display:"flex",flexDirection:"column",gap:10}}>
+      <Meter label="60% NEEDS" pct={income>0?(expenses/budget60)*100:0} color="#4FC3F7" val={fmt(budget60)}/>
+      <Meter label="30% WANTS" pct={income>0?((expenses-budget60)/budget30)*100:0} color="#CE93D8" val={fmt(budget30)}/>
+      <Meter label="10% INVEST/SAVE" pct={income>0?(savings/budget10)*100:0} color="#FFD700" val={fmt(budget10)}/>
+    </div>
+  </div>
+
+  {/* Log transaction */}
+  <div className="card">
+    <div style={{fontWeight:700,marginBottom:14,letterSpacing:1,fontSize:13,color:"#BBBBBB"}}>LOG TRANSACTION</div>
+    <div style={{display:"flex",gap:6,marginBottom:10}}>
+      {["income","expense","savings"].map(t=>(
+        <button key={t} className="btn" onClick={()=>setTxnForm(f=>({...f,type:t}))} style={{
+          flex:1,fontSize:12,textTransform:"capitalize",
+          background:txnForm.type===t?(t==="income"?"rgba(0,230,118,0.15)":t==="expense"?"rgba(255,68,68,0.15)":"rgba(255,215,0,0.15)"):"rgba(255,255,255,0.04)",
+          color:txnForm.type===t?(t==="income"?"#00E676":t==="expense"?"#FF4444":"#FFD700"):"#666",
+          border:txnForm.type===t?`1px solid ${t==="income"?"#00E676":t==="expense"?"#FF4444":"#FFD700"}`:"1px solid transparent",
+        }}>{t}</button>
+      ))}
+    </div>
+    <div style={{display:"grid",gridTemplateColumns:"1fr 2fr",gap:10,marginBottom:10}}>
+      <div>
+        <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>AMOUNT ($)</div>
+        <input type="number" value={txnForm.amount} onChange={e=>setTxnForm(f=>({...f,amount:e.target.value}))} placeholder="0.00"/>
+      </div>
+      <div>
+        <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>DESCRIPTION</div>
+        <input value={txnForm.desc} onChange={e=>setTxnForm(f=>({...f,desc:e.target.value}))} placeholder="Description..."/>
+      </div>
+    </div>
+    <button className="btn btn-primary" onClick={logTxn} style={{width:"100%"}}>Log Transaction</button>
+  </div>
+
+  {/* Net Worth */}
+  <div className="card">
+    <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>NET WORTH ($)</div>
+    <input type="number" value={state.netWorth||""} onChange={e=>setState(s=>({...s,netWorth:e.target.value}))} placeholder="0.00"/>
+  </div>
+
+  {/* Transactions */}
+  <div className="card">
+    <div style={{fontWeight:700,marginBottom:14,letterSpacing:1,fontSize:13,color:"#BBBBBB"}}>TRANSACTION HISTORY</div>
+    {(state.transactions||[]).length===0&&<div style={{color:"#444",textAlign:"center",padding:20}}>No transactions logged</div>}
+    <div style={{display:"flex",flexDirection:"column",gap:6}}>
+      {[...(state.transactions||[])].reverse().slice(0,20).map(t=>(
+        <div key={t.id} style={{
+          display:"flex",alignItems:"center",gap:10,padding:"8px 10px",borderRadius:8,
+          background:"rgba(255,255,255,0.02)",
+          borderLeft:`2px solid ${t.type==="income"?"#00E676":t.type==="expense"?"#FF4444":"#FFD700"}`,
+        }}>
+          <div style={{flex:1}}>
+            <div style={{fontSize:13,color:"#BBBBBB"}}>{t.desc||"—"}</div>
+            <div className="mono" style={{fontSize:10,color:"#444"}}>{new Date(t.date).toLocaleDateString()}</div>
+          </div>
+          <div className="mono" style={{
+            fontWeight:700,
+            color:t.type==="income"?"#00E676":t.type==="expense"?"#FF4444":"#FFD700",
+          }}>{t.type==="expense"?"-":"+"}${Number(t.amount).toFixed(2)}</div>
+        </div>
+      ))}
+    </div>
+  </div>
+</div>
+```
+
+);
+}
+
+// ─── TAB 7: SYSTEM ───────────────────────────────────────────────────────────
+function TabSystem({ state, setState, addXP, unlockAch }) {
+const [vision, setVision] = useState(state.vision||{y1:””,y3:””,y10:””});
+const [debrief, setDebrief] = useState(state.debrief||{rating:0,text:””});
+
+const habits = state.habits || {};
+const streaks = state.habitStreaks || {};
+const habitDoneCount = HABITS.filter(h=>habits[h.id]).length;
+
+const toggleHabit = (id) => {
+const was = habits[id];
+setState(s=>{
+const newHabits = {…(s.habits||{}),[id]:!was};
+const newStreaks = {…(s.habitStreaks||{})};
+if (!was) newStreaks[id] = (newStreaks[id]||0)+1;
+return {…s, habits:newHabits, habitStreaks:newStreaks};
+});
+if (!was) {
+addXP(15);
+const total = Object.values({…habits,[id]:true}).filter(Boolean).length;
+if (total >= 8) {
+const minStreak = Math.min(…HABITS.map(h=>({…streaks,[id]:was?streaks[id]:((streaks[id]||0)+1)})[h.id]||0));
+if (minStreak >= 30) unlockAch(“habit_30”);
+}
+}
+};
+
+const unlockedAchs = state.unlockedAchs || [];
+
+return (
+<div style={{display:“flex”,flexDirection:“column”,gap:14}}>
+{/* Daily Habits */}
+<div className="card">
+<div style={{fontWeight:700,marginBottom:6,letterSpacing:1,fontSize:13,color:”#BBBBBB”}}>DAILY HABITS</div>
+<div className=“mono” style={{fontSize:11,color:”#666”,marginBottom:10}}>{habitDoneCount}/8 completed</div>
+<Meter label="" pct={(habitDoneCount/8)*100} color="#00E676" val=""/>
+<div style={{display:“grid”,gridTemplateColumns:“1fr 1fr”,gap:8,marginTop:12}}>
+{HABITS.map(h=>{
+const done = habits[h.id];
+const streak = streaks[h.id]||0;
+return (
+<div key={h.id} onClick={()=>toggleHabit(h.id)} style={{
+padding:“10px 12px”,borderRadius:10,cursor:“pointer”,
+background:done?“rgba(0,230,118,0.06)”:“rgba(255,255,255,0.02)”,
+borderLeft:done?“2px solid #00E676”:“2px solid #333”,transition:“all 0.2s”,
+}}>
+<div style={{display:“flex”,alignItems:“center”,justifyContent:“space-between”,marginBottom:4}}>
+<div className=“mono” style={{fontSize:9,color:”#555”,letterSpacing:1}}>{h.cat}</div>
+{streak>0&&<div style={{fontSize:11}}>🔥 <span className=“mono” style={{fontSize:10,color:”#FFD700”}}>{streak}</span></div>}
+</div>
+<div style={{fontSize:12,color:done?”#BBBBBB”:”#fff”,lineHeight:1.3}}>{h.label}</div>
+</div>
+);
+})}
+</div>
+</div>
+
+```
+  {/* Achievements */}
+  <div className="card">
+    <div style={{fontWeight:700,marginBottom:14,letterSpacing:1,fontSize:13,color:"#BBBBBB"}}>ACHIEVEMENTS</div>
+    <div style={{display:"flex",flexDirection:"column",gap:8}}>
+      {ACHIEVEMENTS.map(a=>{
+        const unlocked = unlockedAchs.includes(a.id);
+        const color = RARITY_COLORS[a.rarity];
+        return (
+          <div key={a.id} style={{
+            display:"flex",alignItems:"center",gap:12,padding:"10px 12px",borderRadius:10,
+            background:"rgba(255,255,255,0.02)",
+            borderLeft:unlocked?`3px solid ${color}`:"3px solid #222",
+            opacity:unlocked?1:0.25,
+            boxShadow:unlocked&&a.rarity==="LEGENDARY"?`0 0 15px ${color}33`:"none",
+          }}>
+            <span style={{fontSize:24}}>{a.icon}</span>
+            <div style={{flex:1}}>
+              <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:2}}>
+                <div style={{fontWeight:700,fontSize:13,color:unlocked?color:"#888"}}>{a.name}</div>
+                <div className="mono" style={{fontSize:9,color:color,border:`1px solid ${color}44`,padding:"1px 5px",borderRadius:4}}>{a.rarity}</div>
+              </div>
+              <div style={{fontSize:12,color:"#666"}}>{a.desc}</div>
+            </div>
+            <div className="mono" style={{fontSize:12,color:"#FFD700"}}>+{a.xp}</div>
+          </div>
+        );
+      })}
+    </div>
+  </div>
+
+  {/* Vision */}
+  <div className="card">
+    <div style={{fontWeight:700,marginBottom:14,letterSpacing:1,fontSize:13,color:"#BBBBBB"}}>VISION</div>
+    {[["1 Year — 2026","y1"],["3 Years — 2028","y3"],["10 Years — 2035","y10"]].map(([label,key])=>(
+      <div key={key} style={{marginBottom:10}}>
+        <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>{label}</div>
+        <textarea rows={2} value={vision[key]} onChange={e=>setVision(v=>({...v,[key]:e.target.value}))} placeholder="Your vision..." style={{resize:"vertical"}}/>
+      </div>
+    ))}
+    <button className="btn btn-primary" onClick={()=>{
+      setState(s=>({...s,vision}));
+      addXP(20);
+    }}>Save Vision +20 XP</button>
+  </div>
+
+  {/* Daily Debrief */}
+  <div className="card">
+    <div style={{fontWeight:700,marginBottom:14,letterSpacing:1,fontSize:13,color:"#BBBBBB"}}>DAILY DEBRIEF</div>
+    <div className="mono" style={{fontSize:10,color:"#666",marginBottom:8}}>SESSION RATING</div>
+    <div style={{display:"flex",gap:6,marginBottom:12,flexWrap:"wrap"}}>
+      {Array.from({length:10},(_,i)=>i+1).map(n=>(
+        <button key={n} className="btn" onClick={()=>setDebrief(d=>({...d,rating:n}))} style={{
+          width:36,height:36,padding:0,fontSize:13,fontWeight:700,
+          background:debrief.rating===n?"#00E676":"rgba(255,255,255,0.06)",
+          color:debrief.rating===n?"#000":"#BBBBBB",
+        }}>{n}</button>
+      ))}
+    </div>
+    <div className="mono" style={{fontSize:10,color:"#666",marginBottom:6}}>REFLECTION</div>
+    <textarea rows={3} value={debrief.text} onChange={e=>setDebrief(d=>({...d,text:e.target.value}))} placeholder="What went well? What can improve?" style={{marginBottom:10,resize:"vertical"}}/>
+    <button className="btn btn-primary" onClick={()=>{
+      setState(s=>({...s,debrief}));
+      addXP(20);
+    }}>Save Debrief +20 XP</button>
+  </div>
+
+  {/* Sovereign Prompts */}
+  <div className="card">
+    <div style={{fontWeight:700,marginBottom:14,letterSpacing:1,fontSize:13,color:"#BBBBBB"}}>SOVEREIGN PROMPTS</div>
+    <div style={{display:"flex",flexDirection:"column",gap:8}}>
+      {SOVEREIGN_PROMPTS.map((p,i)=>(
+        <div key={i} style={{
+          padding:"12px 14px",borderRadius:8,
+          borderLeft:"2px solid #00E676",background:"rgba(0,230,118,0.04)",
+          fontSize:13,color:"#BBBBBB",fontStyle:"italic",lineHeight:1.5,
+        }}>"{p}"</div>
+      ))}
+    </div>
+  </div>
+</div>
+```
+
+);
+}
